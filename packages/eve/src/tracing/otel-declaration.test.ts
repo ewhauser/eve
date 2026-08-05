@@ -38,20 +38,42 @@ describe("mergeOtelDeclarations", () => {
   });
 
   it("carries a singleton declared exactly once", () => {
-    const sampler = { name: "ratio" };
-    const merged = mergeOtelDeclarations([otel({ sampler }), otel({ resource: { a: 1 } })]);
+    const merged = mergeOtelDeclarations([
+      otel({ sampler: "always_on" }),
+      otel({ propagators: ["tracecontext"] }),
+      otel({ resource: { "service.version": "abc" } }),
+    ]);
 
-    expect(merged).toMatchObject({ resource: { a: 1 }, sampler });
+    expect(merged).toMatchObject({
+      propagators: ["tracecontext"],
+      resource: { "service.version": "abc" },
+      sampler: "always_on",
+    });
   });
 
   // A process has one tracer provider, so letting the first declaration win
   // would silently discard the second — the failure this throw exists to stop.
-  it.each(["resource", "sampler", "propagators"] as const)(
-    "refuses a second %s rather than picking one",
-    (key) => {
-      expect(() =>
-        mergeOtelDeclarations([otel({ [key]: { one: true } }), otel({ [key]: { two: true } })]),
-      ).toThrow(new RegExp(`declares \`${key}\` more than once`, "u"));
+  it.each([
+    { key: "resource", one: otel({ resource: { a: "1" } }), two: otel({ resource: { b: "2" } }) },
+    { key: "sampler", one: otel({ sampler: "always_on" }), two: otel({ sampler: "always_off" }) },
+    {
+      key: "propagators",
+      one: otel({ propagators: ["tracecontext"] }),
+      two: otel({ propagators: ["baggage"] }),
     },
-  );
+  ])("refuses a second $key rather than picking one", ({ key, one, two }) => {
+    expect(() => mergeOtelDeclarations([one, two])).toThrow(
+      new RegExp(`declares \`${key}\` in more than one`, "u"),
+    );
+  });
+
+  it("names both declarations in the collision, so the author can find them", () => {
+    expect(() =>
+      mergeOtelDeclarations([
+        otel(),
+        otel({ sampler: "always_on" }),
+        otel({ sampler: "always_off" }),
+      ]),
+    ).toThrow(/\(1 and 2\)/u);
+  });
 });
