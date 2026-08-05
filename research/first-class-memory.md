@@ -1,7 +1,7 @@
 ---
 issue: https://github.com/vercel/eve/issues/1510
 status: proposed
-last_updated: "2026-08-05"
+last_updated: "2026-08-06"
 ---
 
 # First-class memory
@@ -230,11 +230,11 @@ The provider's tool map may expose scoped search, save, forget, profile, or prop
 
 On `turn.completed`, the provider sends the settled session to Supermemory. Supermemory decides what to persist and how to update its own memory representation. eve does not translate the session into framework records or validate the resulting writes.
 
-### Blob documents
+### File memory
 
-The blob provider stores bounded `USER.md`- and `MEMORY.md`-style text documents under the resolved scope. Its `turn.prepared` handler reads the documents and returns their provider-formatted contents directly; it requires no search, embeddings, or record schema.
+The file-memory provider stores one bounded `MEMORY.md`-style text document under the resolved scope. Its `turn.prepared` handler reads the document and returns indexed memories directly; it requires no search, embeddings, or record schema.
 
-The provider owns any tools for editing, consolidating, or clearing those documents. Its `turn.completed` handler may rewrite them from the settled session and enforce provider-configured size limits. File layout, truncation or consolidation policy, concurrency, and blob-store behavior remain internal to the provider.
+The provider exposes scoped tools that save one memory or forget one index without giving the model the complete document. It enforces a provider-configured memory count and conditionally replaces the file so concurrent operations preserve unrelated entries. Blob, KV, database, and process-local backends can implement the same versioned-document contract.
 
 This provider demonstrates that simple bounded text can participate in the same lifecycle as a hosted semantic service without eve standardizing either implementation.
 
