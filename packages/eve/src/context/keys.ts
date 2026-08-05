@@ -133,6 +133,7 @@ export interface DurableDynamicToolMetadata {
   readonly entryKey: string;
   readonly executeStepFnName?: string;
   readonly approvalStepFnName?: string;
+  readonly toModelOutputStepFnName?: string;
   readonly closureVars?: Record<string, unknown>;
 }
 
@@ -167,6 +168,41 @@ export const TurnDynamicToolMetadataKey = new ContextKey<readonly DurableDynamic
  * Re-resolved every step — no cross-step persistence needed.
  */
 export const LiveStepToolsKey = new ContextKey<HarnessToolDefinition[]>("eve.liveStepTools");
+
+// ---------------------------------------------------------------------------
+// Memory keys
+// ---------------------------------------------------------------------------
+
+export interface DurableMemorySlotState {
+  readonly context?: string;
+  readonly scope: {
+    readonly key: string;
+    readonly parts: readonly string[];
+  };
+  readonly slot: string;
+  readonly tools: readonly DurableDynamicToolMetadata[];
+}
+
+export interface DurableTurnMemoryState {
+  readonly deferred: boolean;
+  readonly prepared: boolean;
+  readonly sequence: number;
+  readonly slots: readonly DurableMemorySlotState[];
+  readonly turnId: string;
+}
+
+/** Locked scopes and prepared results for the active turn. */
+export const TurnMemoryStateKey = new ContextKey<DurableTurnMemoryState>("eve.turnMemoryState");
+
+export interface LiveStepMemoryTools {
+  readonly overriddenSlots: readonly string[];
+  readonly tools: readonly HarnessToolDefinition[];
+}
+
+/** Step-scoped memory tool overrides; re-resolved before every model call. */
+export const LiveStepMemoryToolsKey = new ContextKey<LiveStepMemoryTools>(
+  "eve.liveStepMemoryTools",
+);
 
 export type DurableDynamicSubagentSelection =
   | {

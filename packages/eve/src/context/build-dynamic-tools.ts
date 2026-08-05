@@ -26,26 +26,33 @@ function lookupStepFunction(stepId: string): ((...args: unknown[]) => unknown) |
   }
 }
 
-function replayTools(metadata: readonly DurableDynamicToolMetadata[]): HarnessToolDefinition[] {
+export function replayDurableTools(
+  metadata: readonly DurableDynamicToolMetadata[],
+  options: { readonly missing?: "skip" | "throw" } = {},
+): HarnessToolDefinition[] {
   const tools: HarnessToolDefinition[] = [];
 
   for (const m of metadata) {
     if (!m.executeStepFnName || !m.closureVars) {
-      log.warn(
+      handleMissingStepFunction(
         `Dynamic tool "${m.name}" has no registered step function — ` +
           "skipping on this step. The bundler transform may not have processed this tool file.",
+        options,
       );
       continue;
     }
 
     const stepFn = lookupStepFunction(m.executeStepFnName);
     if (!stepFn) {
-      log.warn(
+      handleMissingStepFunction(
         `Dynamic tool "${m.name}" references step function "${m.executeStepFnName}" ` +
           "which is not registered — skipping on this step.",
+        options,
       );
       continue;
     }
+
+    const toModelOutput = buildReplayedModelOutput(m, options);
 
     tools.push({
       description: m.description,
@@ -57,10 +64,38 @@ function replayTools(metadata: readonly DurableDynamicToolMetadata[]): HarnessTo
       name: m.name,
       approval: buildReplayedApproval(m),
       outputSchema: toOutputSchema(m.outputSchema),
+      toModelOutput,
     });
   }
 
   return tools;
+}
+
+function buildReplayedModelOutput(
+  metadata: DurableDynamicToolMetadata,
+  options: { readonly missing?: "skip" | "throw" },
+): HarnessToolDefinition["toModelOutput"] | undefined {
+  if (metadata.toModelOutputStepFnName === undefined) return undefined;
+
+  const toModelOutputStepFn = lookupStepFunction(metadata.toModelOutputStepFnName);
+  if (toModelOutputStepFn === null) {
+    handleMissingStepFunction(
+      `Dynamic tool "${metadata.name}" references model-output function ` +
+        `"${metadata.toModelOutputStepFnName}" which is not registered.`,
+      options,
+    );
+    return undefined;
+  }
+
+  return (output: unknown) => toModelOutputStepFn(metadata.closureVars ?? {}, output);
+}
+
+function handleMissingStepFunction(
+  message: string,
+  options: { readonly missing?: "skip" | "throw" },
+): void {
+  if (options.missing === "throw") throw new Error(message);
+  log.warn(message);
 }
 
 function buildReplayedApproval(
@@ -95,7 +130,7 @@ export function buildDynamicTools(ctx: {
   get<T>(key: ContextKey<T>): T | undefined;
 }): readonly HarnessToolDefinition[] {
   const step = ctx.get(LiveStepToolsKey) ?? [];
-  const turn = replayTools(ctx.get(TurnDynamicToolMetadataKey) ?? []);
-  const session = replayTools(ctx.get(SessionDynamicToolMetadataKey) ?? []);
+  const turn = replayDurableTools(ctx.get(TurnDynamicToolMetadataKey) ?? []);
+  const session = replayDurableTools(ctx.get(SessionDynamicToolMetadataKey) ?? []);
   return [...step, ...turn, ...session];
 }

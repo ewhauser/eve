@@ -2,6 +2,7 @@ import { buildAdapterContext } from "#channel/adapter-context.js";
 import { callAdapterEventHandler, defaultDeliverResult } from "#channel/adapter.js";
 import type { DeliverPayload, SessionAuthContext, SessionCommand } from "#channel/types.js";
 import { dispatchStreamEventHooks } from "#context/hook-lifecycle.js";
+import { dispatchMemoryLifecycleEvent } from "#context/memory-lifecycle.js";
 import { dispatchDynamicInstructionEvent } from "#context/dynamic-instruction-lifecycle.js";
 import { dispatchDynamicModelEvent } from "#context/dynamic-model-lifecycle.js";
 import { dispatchDynamicSkillEvent } from "#context/dynamic-skill-lifecycle.js";
@@ -343,6 +344,19 @@ export async function turnStep(rawInput: TurnStepInput): Promise<DurableStepResu
   ): Promise<void> => {
     const emitted = await emit(event);
     await dispatchStreamEventHooks({ ctx, registry: hookRegistry, event: emitted });
+    if (emitted.type !== "turn.completed" || messages !== undefined) {
+      await dispatchMemoryLifecycleEvent({
+        abortSignal: input.abortSignal,
+        ctx,
+        event: emitted,
+        identity: {
+          agentId: effectiveNode.turnAgent.id,
+          nodeId: effectiveNode.nodeId,
+        },
+        memories: effectiveNode.agent?.memories ?? [],
+        messages: messages ?? [],
+      });
+    }
     if (emitted.type !== "step.started") {
       await dispatchDynamicModelEvent({
         ctx,

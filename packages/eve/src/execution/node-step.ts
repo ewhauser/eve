@@ -2,6 +2,8 @@ import type { LanguageModel } from "ai";
 
 import type { Runtime, SessionCapabilities } from "#channel/types.js";
 import { dispatchDynamicModelEvent } from "#context/dynamic-model-lifecycle.js";
+import { contextStorage } from "#context/container.js";
+import { prepareMemoryTurn } from "#context/memory-lifecycle.js";
 import { createHarnessDelegationToolDefinition } from "#execution/delegation-tool.js";
 import type { HarnessToolDefinition } from "#harness/execute-tool.js";
 import { createToolLoopHarness } from "#harness/tool-loop.js";
@@ -109,6 +111,16 @@ export function createExecutionNodeStep(input: CreateExecutionNodeStepInput): St
     onCompaction: preserveFrameworkStateOnCompaction,
     persistentSubagentSessions:
       input.node.agent.config?.experimental?.subagentPersistentSessions === true,
+    prepareMemoryTurn: async (messages) => {
+      const ctx = contextStorage.getStore();
+      if (ctx === undefined) return [];
+      return await prepareMemoryTurn({
+        abortSignal: input.abortSignal,
+        ctx,
+        memories: input.node.agent.memories,
+        messages,
+      });
+    },
     dispatchDynamicModelEvent: dispatchModelEvent,
     resolveModel,
     runtimeIdentity: buildRuntimeIdentity(input.node),

@@ -203,19 +203,20 @@ export function advanceStep(state: HarnessEmissionState): HarnessEmissionState {
 }
 
 /**
- * Emits `turn.completed` and either `session.waiting` or `session.completed`.
- * Returns updated emission state with an incremented sequence.
+ * Emits `turn.completed`, then the ready boundary, and returns the next emission state.
  */
 export async function emitTurnEpilogue(
   emitFn: HarnessEmitFn,
   state: HarnessEmissionState,
   mode: RunMode,
+  messages?: readonly ModelMessage[],
 ): Promise<HarnessEmissionState> {
   await emitFn(
     createTurnCompletedEvent({
       sequence: state.sequence,
       turnId: state.turnId,
     }),
+    messages,
   );
 
   if (mode === "conversation") {

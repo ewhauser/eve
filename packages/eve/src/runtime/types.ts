@@ -10,6 +10,7 @@ import type { OutboundAuthFn } from "#public/agents/auth.js";
 import type { StreamEventHook } from "#public/definitions/hook.js";
 import type { Approval } from "#public/definitions/approval.js";
 import type { ToolModelOutput } from "#public/definitions/tool.js";
+import type { MemoryDefinition } from "#public/memory/index.js";
 import type {
   AuthorizationDefinition,
   ConnectionAuthResolver,
@@ -212,6 +213,11 @@ export interface ResolvedHookDefinition extends ResolvedModuleSourceRef {
    * and ignored at dispatch time.
    */
   readonly events: Readonly<Record<string, StreamEventHook<MessageStreamEvent>>>;
+}
+
+/** Runtime-owned authored memory slot with live provider callbacks attached. */
+export interface ResolvedMemoryDefinition extends ResolvedModuleSourceRef, MemoryDefinition {
+  readonly slot: string;
 }
 
 /**
@@ -437,6 +443,7 @@ export interface ResolvedAgent {
    */
   readonly workspaceResourceRoot: CompiledWorkspaceResourceRoot;
   readonly hooks: readonly ResolvedHookDefinition[];
+  readonly memories: readonly ResolvedMemoryDefinition[];
   readonly skills: readonly ResolvedSkillDefinition[];
   readonly tools: readonly ResolvedToolDefinition[];
   readonly workspaceSpec: WorkspaceRuntimeSpec;

@@ -1,8 +1,8 @@
 /**
- * Compiler transform for dynamic tool files.
+ * Compiler transform for dynamically resolved tool definitions.
  *
- * Hoists inline `execute` functions from `defineDynamic`
- * event handler return values to module-scope named functions
+ * Hoists inline `execute` functions from `defineDynamic` event handlers and
+ * `defineMemoryProvider` tool handlers to module-scope named functions
  * registered in the global step registry. The workflow SDK then
  * handles serialization and replay.
  *
@@ -74,7 +74,7 @@ interface ScopeEntry {
 let transformCounter = 0;
 
 /**
- * Transforms a dynamic tool file:
+ * Transforms a dynamic tool or memory-provider file:
  * 1. Hoists execute functions to module scope with "use step"
  * 2. Captures handler-scope variables via __vars parameter
  * 3. Adds "use step" to event handlers so the workflow SDK caches
@@ -86,10 +86,9 @@ export async function transformDynamicToolExecute(
   filename: string,
   source: string,
 ): Promise<{ code: string } | null> {
-  if (!source.includes("defineDynamic")) {
-    return null;
-  }
-  if (!source.includes("events")) {
+  const hasDynamicTools = source.includes("defineDynamic") && source.includes("events");
+  const hasMemoryTools = source.includes("defineMemoryProvider") && source.includes("tools");
+  if (!hasDynamicTools && !hasMemoryTools) {
     return null;
   }
   if (!source.includes("execute")) {
@@ -97,7 +96,7 @@ export async function transformDynamicToolExecute(
   }
 
   const ast = await parseSource(filename, source);
-  const handlers = findDynamicToolHandlers(source, ast);
+  const handlers = findToolHandlers(source, ast);
 
   if (handlers.every((h) => h.executes.length === 0)) {
     return null;
@@ -117,21 +116,22 @@ async function parseSource(filename: string, source: string): Promise<AstNode> {
 // AST analysis
 // ---------------------------------------------------------------------------
 
-function findDynamicToolHandlers(source: string, ast: AstNode): HandlerInfo[] {
+function findToolHandlers(source: string, ast: AstNode): HandlerInfo[] {
   const handlers: HandlerInfo[] = [];
 
   walkNode(ast, (node) => {
     if (
       node.type === "CallExpression" &&
       node.callee?.type === "Identifier" &&
-      node.callee.name === "defineDynamic" &&
+      (node.callee.name === "defineDynamic" || node.callee.name === "defineMemoryProvider") &&
       node.arguments?.length === 1
     ) {
       const arg = node.arguments[0]!;
       if (arg.type === "ObjectExpression") {
-        const eventsProp = findProperty(arg, "events");
-        if (eventsProp?.value && (eventsProp.value as AstNode).type === "ObjectExpression") {
-          collectHandlers(source, eventsProp.value as AstNode, handlers);
+        const handlerMapName = node.callee.name === "defineDynamic" ? "events" : "tools";
+        const handlerMap = findProperty(arg, handlerMapName);
+        if (handlerMap?.value && (handlerMap.value as AstNode).type === "ObjectExpression") {
+          collectHandlers(source, handlerMap.value as AstNode, handlers);
         }
       }
       return false;

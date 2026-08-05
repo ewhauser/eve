@@ -39,6 +39,7 @@ import {
 import { buildDynamicInstructionMessages } from "#context/dynamic-instruction-lifecycle.js";
 import { getActiveDynamicModelSelection } from "#context/dynamic-model-lifecycle.js";
 import { buildDynamicTools } from "#context/build-dynamic-tools.js";
+import { buildMemoryTools } from "#context/memory-tools.js";
 import { buildDynamicSubagentTools } from "#context/dynamic-subagent-lifecycle.js";
 import { PendingSkillAnnouncementKey } from "#context/dynamic-skill-lifecycle.js";
 import { toErrorMessage } from "#shared/errors.js";
@@ -828,6 +829,9 @@ export function createToolLoopHarness(config: ToolLoopHarnessConfig): StepFn {
       telemetry: enrichTelemetry(telemetryConfig, agentName) ?? undefined,
     }));
 
+    const memoryContexts =
+      config.prepareMemoryTurn === undefined ? [] : await config.prepareMemoryTurn(messages);
+
     const approvedTools = getApprovedTools(session);
 
     const emptyDeliveryEnabled =
@@ -871,7 +875,10 @@ export function createToolLoopHarness(config: ToolLoopHarnessConfig): StepFn {
       systemMessages.push({ role: "system", content: CONDITIONAL_DELIVERY_INSTRUCTION });
     }
 
-    const modelMessages = nonSystemMessages;
+    const modelMessages: ModelMessage[] = [
+      ...nonSystemMessages,
+      ...memoryContexts.map((content) => ({ role: "user" as const, content })),
+    ];
 
     const prepareModelCallInput = (extraSystemNote?: string) => {
       const extraSystemEntry: SystemModelMessage[] = extraSystemNote
@@ -977,6 +984,19 @@ export function createToolLoopHarness(config: ToolLoopHarnessConfig): StepFn {
         for (const [name, toolDefinition] of Object.entries(dynamicToolSet)) {
           if (advertisedHarnessTools.get(name)?.runtimeAction !== undefined) {
             throw new Error(`Dynamic tool "${name}" collides with a runtime-visible subagent.`);
+          }
+          flatTools[name] = toolDefinition;
+        }
+
+        const memoryToolSet = buildToolSetFromDefinitions({
+          approvedTools,
+          capabilities: config.capabilities,
+          disabledProviderTools: opts.disabledProviderTools,
+          tools: buildMemoryTools(ctx),
+        });
+        for (const [name, toolDefinition] of Object.entries(memoryToolSet)) {
+          if (flatTools[name] !== undefined) {
+            throw new Error(`Memory tool "${name}" collides with another model-visible tool.`);
           }
           flatTools[name] = toolDefinition;
         }
@@ -2290,6 +2310,7 @@ async function emitStructuredResult(
   emissionState: ReturnType<typeof getHarnessEmissionState>,
   structured: JsonValue,
   mode: RunMode,
+  messages: readonly ModelMessage[],
 ): Promise<ReturnType<typeof getHarnessEmissionState>> {
   await emit(
     createResultCompletedEvent({
@@ -2299,7 +2320,7 @@ async function emitStructuredResult(
       turnId: emissionState.turnId,
     }),
   );
-  return emitTurnEpilogue(emit, emissionState, mode);
+  return emitTurnEpilogue(emit, emissionState, mode, messages);
 }
 
 /**
@@ -2321,7 +2342,7 @@ async function finishTaskTurn(input: {
 
   if (schema === undefined) {
     if (emit) {
-      emissionState = await emitTurnEpilogue(emit, emissionState, "task");
+      emissionState = await emitTurnEpilogue(emit, emissionState, "task", session.history);
       session = setHarnessEmissionState(session, emissionState);
     }
     return { next: { done: true, output: stepOutput ?? "" }, session };
@@ -2343,7 +2364,13 @@ async function finishTaskTurn(input: {
 
   session = persistStructuredAssistantTurn(session, history, structured);
   if (emit) {
-    emissionState = await emitStructuredResult(emit, emissionState, structured, "task");
+    emissionState = await emitStructuredResult(
+      emit,
+      emissionState,
+      structured,
+      "task",
+      session.history,
+    );
     session = setHarnessEmissionState(session, emissionState);
   }
   return { next: { done: true, output: structured }, session };
@@ -2368,7 +2395,7 @@ async function finishConversationTurn(input: {
 
   if (schema === undefined) {
     if (emit) {
-      emissionState = await emitTurnEpilogue(emit, emissionState, "conversation");
+      emissionState = await emitTurnEpilogue(emit, emissionState, "conversation", session.history);
       session = setHarnessEmissionState(session, emissionState);
     }
     const settledTurn = { output: stepOutput ?? "" } satisfies SettledTurn;
@@ -2393,7 +2420,13 @@ async function finishConversationTurn(input: {
 
   session = persistStructuredAssistantTurn(session, history, structured);
   if (emit) {
-    emissionState = await emitStructuredResult(emit, emissionState, structured, "conversation");
+    emissionState = await emitStructuredResult(
+      emit,
+      emissionState,
+      structured,
+      "conversation",
+      session.history,
+    );
     session = setHarnessEmissionState(session, emissionState);
   }
   const settledTurn = { output: structured } satisfies SettledTurn;
@@ -2626,6 +2659,7 @@ async function maybeCompact(input: {
         turnId: emissionState.turnId,
         usageInputTokens: getInputTokenCount(messages, session.compaction),
       }),
+      messages,
     );
   }
 
@@ -2654,6 +2688,7 @@ async function maybeCompact(input: {
         sessionId: session.sessionId,
         turnId: emissionState.turnId,
       }),
+      messages,
     );
   }
 

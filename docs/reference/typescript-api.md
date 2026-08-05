@@ -42,6 +42,7 @@ export default defineTool({
 | `defineSkill`                                         | `eve/skills`                                         | `agent/skills/<name>.ts`                                                   | [Skills](../skills)                                    |
 | `defineInstructions`                                  | `eve/instructions`                                   | `agent/instructions.ts`                                                    | [Instructions](../instructions)                        |
 | `defineHook`                                          | `eve/hooks`                                          | `agent/hooks/<slug>.ts`                                                    | [Hooks](../guides/hooks)                               |
+| `defineMemory`, `defineMemoryProvider`                | `eve/memory`                                         | `agent/memory.ts` or `agent/memory/<slot>.ts`                              | [Memory](../memory)                                    |
 | `defineSchedule`                                      | `eve/schedules`                                      | `agent/schedules/<name>.ts`                                                | [Schedules](../schedules)                              |
 | `defineState`                                         | `eve/context`                                        | tools, hooks, lifecycle                                                    | [Session context](../guides/session-context)           |
 | `defineSandbox`                                       | `eve/sandbox`                                        | `agent/sandbox.ts`                                                         | [Sandbox](../sandbox)                                  |
@@ -81,6 +82,7 @@ A few non-`define*` helpers round out the set: `disableTool`, `experimental_work
 | `eve/channels/auth`                                         | `localDev`, `vercelOidc`, `placeholderAuth`                             |
 | `eve/channels/{slack,discord,teams,telegram,twilio,github}` | platform channel factories                                              |
 | `eve/hooks`                                                 | `defineHook`                                                            |
+| `eve/memory`                                                | `defineMemory`, `defineMemoryProvider`, `byPrincipal`                   |
 | `eve/schedules`                                             | `defineSchedule`                                                        |
 | `eve/skills`                                                | `defineSkill`, `defineDynamic`                                          |
 | `eve/instructions`                                          | `defineInstructions`, `defineDynamic`                                   |

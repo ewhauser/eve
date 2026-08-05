@@ -1262,6 +1262,33 @@ export default defineDynamic({
 // ===========================================================================
 
 describe("transformDynamicToolExecute — safety boundaries", () => {
+  it("transforms tools returned by memory providers", async () => {
+    const source = `
+import { defineMemoryProvider } from "eve/memory";
+import { defineTool } from "eve/tools";
+
+export default defineMemoryProvider({
+  tools: {
+    "turn.prepared"(_event, context) {
+      const scopeKey = context.memory.scope.key;
+      return {
+        remember: defineTool({
+          description: "Remember",
+          inputSchema: { type: "object" },
+          execute() { return { scopeKey }; },
+        }),
+      };
+    },
+  },
+});
+`;
+
+    const result = await transformDynamicToolExecute("agent/lib/memory.ts", source);
+
+    expect(result?.code).toContain("__executeStepFn");
+    expect(result?.code).toContain("__closureVars: { scopeKey }");
+  });
+
   it("hoists execute inside a nested helper function with correct scope", async () => {
     const source = `
 import { defineDynamic, defineTool } from "eve/tools";

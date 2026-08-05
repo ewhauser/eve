@@ -292,6 +292,8 @@ export interface ToolLoopHarnessConfig {
    * listing appended after runtime-action batches resolve.
    */
   readonly persistentSubagentSessions?: boolean;
+  /** Resolves first-class memory context after initial compaction for the active turn. */
+  readonly prepareMemoryTurn?: (messages: readonly ModelMessage[]) => Promise<readonly string[]>;
   readonly dispatchDynamicModelEvent?: (input: {
     readonly ctx: AlsContext;
     readonly event: UnstampedMessageStreamEvent;
