@@ -19,6 +19,7 @@ import {
   Client,
   ClientSession,
 } from "#client/index.js";
+import { cancelTurnUntilAdmitted } from "#client/cancel-turn-until-admitted.js";
 import { loadDevelopmentEnvironmentFiles } from "#cli/dev/environment.js";
 import { subscribeDevelopmentSandboxPrewarmLogs } from "#execution/sandbox/development-prewarm.js";
 import { createEventDeduper } from "#protocol/event-dedupe.js";
@@ -106,20 +107,6 @@ export { parsePromptCommand, type PromptCommand } from "./prompt-commands.js";
 
 const defaultAssistantResponseStats: AssistantResponseStatsMode = "tokensPerSecond";
 const idleRuntimeArtifactPollMs = 500;
-/**
- * Cooperative-cancel retry cadence: 8 × 250ms covers the turn-dispatch
- * window (locally the cancel hook is claimed well under a second after the
- * send is accepted) without hammering the cancel route.
- */
-const turnCancelRetryDelayMs = 250;
-const turnCancelAttempts = 8;
-
-async function delayMs(ms: number): Promise<void> {
-  await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    timer.unref?.();
-  });
-}
 
 export type AgentTUIStreamResult = {
   events: AsyncIterable<AgentTUIStreamEvent> | ReadableStream<AgentTUIStreamEvent>;
@@ -1310,20 +1297,17 @@ export class EveTUIRunner {
     if (turnState.cancelInFlight === true) return;
     turnState.cancelInFlight = true;
     try {
-      for (let attempt = 0; attempt < turnCancelAttempts; attempt += 1) {
-        if (turnState.boundaryEvent !== undefined || turnState.aborted === true) return;
-        const turnId = turnState.turnId;
-        try {
-          const result = await this.#session?.cancel(turnId === undefined ? undefined : { turnId });
-          // Accepted means the turn's cancellation hook consumed the
-          // request; the turn settles at its next safe boundary.
-          if (result?.status === "accepted") return;
-        } catch {
-          // No accepted session yet or a transport failure — retry below;
-          // lifecycle interruption remains the hard client-side escape hatch.
-        }
-        await delayMs(turnCancelRetryDelayMs);
-      }
+      await cancelTurnUntilAdmitted({
+        cancel: async () => {
+          const session = this.#session;
+          if (session === undefined) {
+            throw new Error("Cannot cancel before the session is accepted.");
+          }
+          const turnId = turnState.turnId;
+          return await session.cancel(turnId === undefined ? undefined : { turnId });
+        },
+        isActive: () => turnState.boundaryEvent === undefined && turnState.aborted !== true,
+      });
     } finally {
       turnState.cancelInFlight = false;
     }

@@ -32,7 +32,7 @@ Import from `eve/svelte` and read the reactive getters directly. No `$` prefix:
 | `session` | `ClientSessionState \| undefined`             | Fixed session ID and stream cursor.                                       |
 | `send`    | `(message, options?) => Promise<void>`        | Send text or a multi-part message.                                        |
 | `respond` | `(inputResponses, options?) => Promise<void>` | Answer pending HITL input requests.                                       |
-| `stop`    | `() => void`                                  | Abort the client's in-flight stream.                                      |
+| `stop`    | `() => void`                                  | Request best-effort cancellation of the active turn.                      |
 | `reset`   | `() => void`                                  | Clear state and start a new session.                                      |
 
 These state fields are reactive getters, so read them straight from templates, `$derived`, or `$effect`. They are not stores, so don't prefix them with `$`.
@@ -100,7 +100,7 @@ The find-and-answer flow is identical across frameworks. The [React hook referen
 
 ## Stop, reset, and resume
 
-`stop()` aborts the in-flight stream; the server-side turn keeps running and remains attachable — to stop the turn itself, POST the session's [cancel route](../../channels/eve#routes). `reset()` wipes state and starts a fresh session. To resume across reloads, hand `initialSession` the state you saved earlier and use `onSessionChange` to persist the cursor as it advances:
+`stop()` requests cancellation of the active turn and keeps the stream attached until eve reports the boundary. Disposing the binding or calling `reset()` only detaches local transport; durable server work continues. `reset()` also wipes local state and starts a fresh session. To resume across reloads, hand `initialSession` the state you saved earlier and use `onSessionChange` to persist the cursor as it advances:
 
 ```ts
 const agent = useEveAgent({

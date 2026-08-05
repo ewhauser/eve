@@ -7,6 +7,8 @@ import {
   createMessageCompletedEvent,
   createMessageReceivedEvent,
   createSessionWaitingEvent,
+  createTurnCancelledEvent,
+  createTurnStartedEvent,
   EVE_SESSION_ID_HEADER,
   type UnstampedMessageStreamEvent,
   type MessageStreamEvent,
@@ -45,6 +47,34 @@ function streamResponse(events: readonly MessageStreamEvent[]): Response {
       },
     }),
   );
+}
+
+function controlledStreamResponse() {
+  const encoder = new TextEncoder();
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      start(nextController) {
+        controller = nextController;
+      },
+    }),
+  );
+
+  return {
+    close: () => controller?.close(),
+    emit: (event: MessageStreamEvent) => {
+      controller?.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+    },
+    response,
+  };
+}
+
+function acceptedCancellationResponse(): Response {
+  return Response.json({
+    ok: true,
+    sessionId: "session_1",
+    status: "accepted",
+  });
 }
 
 function preV20MessageCompletedEvent(): MessageStreamEvent {
@@ -169,5 +199,67 @@ describe("EveAgentStore stream overlap", () => {
     expect(store.snapshot.events.map((event) => event.meta.id)).toEqual(
       events.map((event) => event.meta.id),
     );
+  });
+});
+
+describe("EveAgentStore stop lifecycle", () => {
+  it("queues durable cancellation until the turn id arrives and keeps streaming", async () => {
+    const stream = controlledStreamResponse();
+    const [turnStarted, turnCancelled, boundary] = stampTestEvents([
+      createTurnStartedEvent({ sequence: 0, turnId: "turn_1" }),
+      createTurnCancelledEvent({ sequence: 1, turnId: "turn_1" }),
+      createSessionWaitingEvent(),
+    ] as UnstampedMessageStreamEvent[]);
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(startedResponse())
+      .mockResolvedValueOnce(stream.response)
+      .mockResolvedValueOnce(acceptedCancellationResponse());
+    const store = new EveAgentStore({ optimistic: false, reducer: defaultMessageReducer() });
+
+    const sending = store.send({ message: "Hello" });
+    store.stop();
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    stream.emit(turnStarted!);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+
+    expect(fetchMock.mock.calls[2]?.[0]).toBe("/eve/v1/session/session_1/cancel");
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
+      turnId: "turn_1",
+    });
+    expect(store.snapshot.status).toBe("streaming");
+
+    stream.emit(turnCancelled!);
+    stream.emit(boundary!);
+    stream.close();
+    await sending;
+
+    expect(store.snapshot.status).toBe("ready");
+    expect(store.snapshot.events).toEqual([turnStarted, turnCancelled, boundary]);
+  });
+
+  it("detaches local transport without cancelling durable server work", async () => {
+    let signal: AbortSignal | undefined;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementationOnce((_input, init) => {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("The operation was aborted.", "AbortError")),
+          { once: true },
+        );
+      });
+    });
+    const store = new EveAgentStore({ reducer: defaultMessageReducer() });
+
+    const sending = store.send({ message: "Hello" });
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    store.detach();
+    await sending;
+
+    expect(signal?.aborted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(store.snapshot.status).toBe("ready");
   });
 });

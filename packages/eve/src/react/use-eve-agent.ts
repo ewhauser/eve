@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
   EveAgentStore,
@@ -44,7 +44,7 @@ export type UseEveAgentSnapshot<TData> = EveAgentStoreSnapshot<TData>;
  * Snapshot plus commands returned by `useEveAgent`.
  */
 export interface UseEveAgentHelpers<TData> extends UseEveAgentSnapshot<TData> {
-  /** Resets the session: aborts any in-flight turn, recreates the owned session, and clears events and projected data. */
+  /** Resets the session: detaches local transport and clears local state. */
   readonly reset: () => void;
   /** Sends a message. Rejects if a turn is already in flight. */
   readonly send: <TOutput = unknown>(
@@ -56,7 +56,7 @@ export interface UseEveAgentHelpers<TData> extends UseEveAgentSnapshot<TData> {
     inputResponses: Parameters<ClientSession["respond"]>[0],
     options?: RespondTurnOptions<TOutput>,
   ) => Promise<void>;
-  /** Aborts the in-flight turn's stream, if any. */
+  /** Requests best-effort cancellation while keeping the event stream attached. */
   readonly stop: () => void;
 }
 
@@ -167,6 +167,8 @@ export function useEveAgent<TData>(
     () => store.snapshot,
     () => store.snapshot,
   );
+
+  useEffect(() => () => store.detach(), [store]);
 
   const reset = useCallback(() => store.reset(), [store]);
   const send = useCallback(

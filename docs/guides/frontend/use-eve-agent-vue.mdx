@@ -34,7 +34,7 @@ const { data } = useEveAgent();
 | `session` | `ComputedRef<ClientSessionState \| undefined>` | Fixed session ID and stream cursor.                                       |
 | `send`    | `(message, options?) => Promise<void>`         | Send text or a multi-part message.                                        |
 | `respond` | `(inputResponses, options?) => Promise<void>`  | Answer pending HITL input requests.                                       |
-| `stop`    | `() => void`                                   | Abort the client's in-flight stream.                                      |
+| `stop`    | `() => void`                                   | Request best-effort cancellation of the active turn.                      |
 | `reset`   | `() => void`                                   | Clear state and start a new session.                                      |
 
 The first five are `ComputedRef`s; the rest are methods. Destructure whatever you need, since refs keep their reactivity through destructuring. Read them with `.value` in `<script>`, and unwrapped in `<template>`.
@@ -113,7 +113,7 @@ The find-and-answer flow is the same across every framework. The [React hook ref
 
 ## Stop, reset, and resume
 
-`stop()` aborts the in-flight stream; the server-side turn keeps running and remains attachable — to stop the turn itself, POST the session's [cancel route](../../channels/eve#routes). `reset()` wipes state and starts a fresh session. To survive a reload, pass `initialSession` to restore a saved session and `onSessionChange` to persist the cursor as it moves:
+`stop()` requests cancellation of the active turn and keeps the stream attached until eve reports the boundary. Disposing the binding or calling `reset()` only detaches local transport; durable server work continues. `reset()` also wipes local state and starts a fresh session. To survive a reload, pass `initialSession` to restore a saved session and `onSessionChange` to persist the cursor as it moves:
 
 ```ts
 const agent = useEveAgent({

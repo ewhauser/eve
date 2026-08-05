@@ -67,7 +67,7 @@ export interface UseEveAgentReturn<TData> {
   readonly session: ClientSessionState | undefined;
   /** Lifecycle phase: `"ready"` (idle), `"submitted"` (request sent, awaiting first event), `"streaming"` (events arriving), or `"error"`. */
   readonly status: UseEveAgentStatus;
-  /** Abort the in-flight request. */
+  /** Requests best-effort cancellation while keeping the event stream attached. */
   readonly stop: () => void;
 }
 
@@ -148,7 +148,7 @@ class SvelteEveAgent<TData> implements UseEveAgentReturn<TData> {
 
       return () => {
         unsubscribe();
-        store.stop();
+        store.detach();
       };
     });
   }

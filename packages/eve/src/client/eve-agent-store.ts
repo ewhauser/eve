@@ -1,8 +1,9 @@
 import { Client } from "#client/client.js";
+import { cancelTurnUntilAdmitted } from "#client/cancel-turn-until-admitted.js";
 import type { EveAgentReducer, EveAgentReducerEvent } from "#client/reducer.js";
 import type { ClientSession } from "#client/session.js";
 import { createEventDeduper } from "#protocol/event-dedupe.js";
-import type { MessageStreamEvent } from "#protocol/message.js";
+import { isCurrentTurnBoundaryEvent, type MessageStreamEvent } from "#protocol/message.js";
 import { toError } from "#shared/errors.js";
 import type {
   ClientAuth,
@@ -88,6 +89,13 @@ interface PendingMessageSubmission {
   readonly message: string;
 }
 
+interface ActiveTurn {
+  readonly abort: AbortController;
+  cancellation: "accepted" | "idle" | "requested" | "sending";
+  readonly operationId: number;
+  turnId?: string;
+}
+
 /**
  * Framework-agnostic state machine for an eve agent session.
  *
@@ -98,7 +106,8 @@ interface PendingMessageSubmission {
  * Drives one turn at a time: `send` rejects if a turn is already submitted or
  * streaming. Read the latest projection via the `snapshot` getter, observe
  * changes with `subscribe`, register lifecycle hooks with `setCallbacks`,
- * abort the in-flight turn with `stop`, and discard all state with `reset`.
+ * request best-effort durable cancellation with `stop`, detach local transport
+ * with `detach`, and discard all state with `reset`.
  */
 export class EveAgentStore<TData> {
   readonly #client: Client | undefined;
@@ -110,7 +119,7 @@ export class EveAgentStore<TData> {
   /** Ids already folded into the projection: `initialEvents` and a reconnect can overlap. */
   #seenEvents = createEventDeduper();
 
-  #abortController: AbortController | undefined;
+  #activeTurn: ActiveTurn | undefined;
   #callbacks: EveAgentStoreCallbacks<TData> = {};
   #data: TData;
   #error: Error | undefined;
@@ -175,7 +184,12 @@ export class EveAgentStore<TData> {
 
     const operationId = this.#startOperation();
     const abortController = new AbortController();
-    this.#abortController = abortController;
+    const turn: ActiveTurn = {
+      abort: abortController,
+      cancellation: "idle",
+      operationId,
+    };
+    this.#activeTurn = turn;
     this.#error = undefined;
     this.#status = "submitted";
     this.#publish();
@@ -184,7 +198,7 @@ export class EveAgentStore<TData> {
       const preparedInput = (await this.#callbacks.prepareSend?.(input)) ?? input;
       assertExclusiveTurnInput(preparedInput);
 
-      if (!this.#isCurrentOperation(operationId)) {
+      if (!this.#isActiveTurn(turn)) {
         return;
       }
 
@@ -200,7 +214,7 @@ export class EveAgentStore<TData> {
 
       let sawEvent = false;
       for await (const event of response) {
-        if (!this.#isCurrentOperation(operationId)) {
+        if (!this.#isActiveTurn(turn)) {
           return;
         }
 
@@ -214,19 +228,20 @@ export class EveAgentStore<TData> {
         }
 
         this.#events = [...this.#events, event];
+        this.#observeTurnLifecycle(event, turn);
         this.#applyServerEvent(event);
         this.#callbacks.onEvent?.(event);
         this.#applyTerminalStreamFailure(event);
         this.#publish();
       }
 
-      if (!this.#isCurrentOperation(operationId)) {
+      if (!this.#isActiveTurn(turn)) {
         return;
       }
 
       this.#status = this.#error === undefined ? "ready" : "error";
     } catch (error) {
-      if (!this.#isCurrentOperation(operationId)) {
+      if (!this.#isActiveTurn(turn)) {
         return;
       }
 
@@ -240,8 +255,8 @@ export class EveAgentStore<TData> {
         this.#callbacks.onError?.(this.#error);
       }
     } finally {
-      if (this.#isCurrentOperation(operationId)) {
-        this.#abortController = undefined;
+      if (this.#isActiveTurn(turn)) {
+        this.#activeTurn = undefined;
         this.#callbacks.onSessionChange?.(this.#session?.state);
         this.#publish();
         this.#callbacks.onFinish?.(this.#snapshot);
@@ -249,14 +264,44 @@ export class EveAgentStore<TData> {
     }
   }
 
+  /**
+   * Requests best-effort cooperative cancellation of the durable turn started
+   * by this store.
+   *
+   * The request is queued if the server has not emitted `turn.started` yet.
+   * Transient admission failures are retried for a bounded window. A turn that
+   * cannot admit cancellation continues normally. The event stream remains
+   * attached through the turn boundary so the session can be continued safely.
+   */
   stop(): void {
-    this.#abortController?.abort();
+    if (this.#status !== "streaming" && this.#status !== "submitted") {
+      return;
+    }
+
+    const turn = this.#activeTurn;
+    if (turn === undefined || turn.cancellation !== "idle") {
+      return;
+    }
+
+    turn.cancellation = "requested";
+    this.#pumpCancellation(turn);
+  }
+
+  /**
+   * Detaches this store's active local transport without cancelling durable
+   * server work.
+   *
+   * Framework bindings call this automatically during lifecycle cleanup.
+   */
+  detach(): void {
+    this.#activeTurn?.abort.abort();
   }
 
   reset(): void {
     this.#invalidateOperation();
-    this.stop();
-    this.#abortController = undefined;
+    const turn = this.#activeTurn;
+    this.#activeTurn = undefined;
+    turn?.abort.abort();
     if (!this.#externalSession) this.#session = undefined;
     this.#events = [];
     this.#seenEvents = createEventDeduper();
@@ -308,6 +353,42 @@ export class EveAgentStore<TData> {
 
   #isCurrentOperation(operationId: number): boolean {
     return this.#operationId === operationId;
+  }
+
+  #isActiveTurn(turn: ActiveTurn): boolean {
+    return this.#activeTurn === turn && this.#isCurrentOperation(turn.operationId);
+  }
+
+  #observeTurnLifecycle(event: MessageStreamEvent, turn: ActiveTurn): void {
+    if (event.type === "turn.started") {
+      turn.turnId = event.data.turnId;
+      this.#pumpCancellation(turn);
+      return;
+    }
+
+    if (isCurrentTurnBoundaryEvent(event)) {
+      // A response stream covers exactly one turn. Clearing the id prevents a
+      // late cancellation response from affecting the next send.
+      turn.turnId = undefined;
+    }
+  }
+
+  #pumpCancellation(turn: ActiveTurn): void {
+    const session = this.#session;
+    const turnId = turn.turnId;
+    if (turn.cancellation !== "requested" || session === undefined || turnId === undefined) {
+      return;
+    }
+
+    turn.cancellation = "sending";
+    void cancelTurnUntilAdmitted({
+      cancel: () => session.cancel({ turnId }),
+      isActive: () => this.#isActiveTurn(turn) && turn.turnId === turnId,
+    }).then((accepted) => {
+      if (this.#isActiveTurn(turn) && turn.turnId === turnId) {
+        turn.cancellation = accepted ? "accepted" : "idle";
+      }
+    });
   }
 
   #projectOptimisticMessage(input: SendTurnPayload): void {
